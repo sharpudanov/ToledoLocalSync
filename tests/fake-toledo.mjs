@@ -4,7 +4,9 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { sleep, startFirefox } from "./firefox.mjs";
+import { startEdge } from "./edge.mjs";
+import { startFirefox } from "./firefox.mjs";
+import { sleep } from "./tools.mjs";
 
 export async function startToledo() {
   const toledo = {
@@ -21,14 +23,17 @@ export async function startToledo() {
     const isApi = url.pathname.startsWith("/learn/api/");
 
     if (url.pathname === "/login" || url.pathname.startsWith("/ultra/")) {
+      response.setHeader("set-cookie", "login=yes; Path=/; HttpOnly; SameSite=Lax");
       response.setHeader("content-type", "text/html");
       return response.end("<title>page</title>a web page");
     }
-    if (toledo.mode === "401" && isApi) {
+    // The extension must use the login of the browser, for lists and for files.
+    const hasCookie = (request.headers.cookie || "").includes("login=yes");
+    if ((toledo.mode === "401" || !hasCookie) && isApi) {
       response.statusCode = 401;
       return response.end("{}");
     }
-    if (toledo.mode !== "logged in") {
+    if (toledo.mode !== "logged in" || !hasCookie) {
       response.statusCode = 302;
       // "localhost" instead of "127.0.0.1": for a browser that is another website.
       response.setHeader("location", `http://localhost:${server.address().port}/login`);
@@ -66,8 +71,9 @@ export async function startToledo() {
       return response.write("x".repeat(100));
     }
     if (file.slow) {
-      response.setHeader("content-length", 1000000);
-      for (let i = 0; i < 100 && !response.destroyed; i++) {
+      const pieces = file.slow * 10; // "slow" is a number of seconds
+      response.setHeader("content-length", pieces * 10000);
+      for (let i = 0; i < pieces && !response.destroyed; i++) {
         response.write("x".repeat(10000));
         await sleep(100);
       }
@@ -110,28 +116,30 @@ export function bbfile(meta, href, text = "") {
   return `<a data-bbfile="${JSON.stringify(meta).replaceAll('"', "&quot;")}" href="${href}">${text}</a>`;
 }
 
-// Starts the fake Toledo and Firefox, and opens a course page with the popup next to it.
-export async function startAll({ courses, replace = [] }) {
+// Starts the fake Toledo and a browser, and opens a course page with the popup next to it.
+// "browserName" is "firefox" or "edge".
+export async function startAll({ browserName, courses, replace = [], prefs = {} }) {
   const toledo = await startToledo();
   toledo.courses = courses(toledo);
   const extension = path.resolve(import.meta.dirname, "..");
-  const firefox = await startFirefox({ extension, host: toledo.host, replace });
-  const popup = await firefox.findPopup();
+  const start = browserName === "edge" ? startEdge : startFirefox;
+  const browser = await start({ extension, host: toledo.host, replace, prefs });
+  const popup = await browser.findPopup();
 
   const app = {
-    toledo, firefox, popup,
-    run: (code) => firefox.evaluate(popup, code),
+    toledo, browser, popup,
+    run: (code) => browser.evaluate(popup, code),
     state: () => app.run(`browser.runtime.sendMessage({ type: "getState" })`),
     text: () => app.run(`document.body.innerText`),
 
     // Looks at a course page and opens the popup again.
     async open(courseId, kind = "courses") {
-      await firefox.openTab(`${toledo.host}/ultra/${kind}/${courseId}/outline`);
+      await browser.openTab(`${toledo.host}/ultra/${kind}/${courseId}/outline`);
       // The mark disappears with the old page. So we know that we look at the new one.
       await app.run(`(window.oldPage = true, setTimeout(() => location.reload(), 0), true)`);
       await app.waitFor(() => app.run(`!window.oldPage && !document.getElementById("start").hidden && shown !== ""`));
     },
-    async waitFor(check, seconds = 10) {
+    async waitFor(check, seconds = 25) {
       const end = Date.now() + seconds * 1000;
       while (Date.now() < end) {
         const value = await check().catch(() => null); // the page can be loading
@@ -143,24 +151,24 @@ export async function startAll({ courses, replace = [] }) {
       throw new Error("waited too long. The popup says:\n" + await app.text());
     },
     // Clicks a button in the popup and waits until the job is finished.
-    async sync(button = "start") {
+    async sync(button = "start", seconds = 40) {
       const { number } = await app.state();
       await app.run(`(document.getElementById("${button}").click(), true)`);
       await app.waitFor(async () => (await app.state()).number > number);
-      return app.finish();
+      return app.finish(seconds);
     },
     // Waits until the job is finished, and until the popup shows that.
-    async finish() {
+    async finish(seconds = 40) {
       const state = await app.waitFor(async () => {
         const now = await app.state();
         return now.running ? null : now;
-      });
+      }, seconds);
       await app.waitFor(() => app.run(`shown === ${JSON.stringify(JSON.stringify(state))}`));
       return state;
     },
     // Everything on disk: { "Course/folder/file.pdf": "content" }
     disk() {
-      const root = path.join(firefox.downloads, "ToledoLocalSync");
+      const root = path.join(browser.downloads, "ToledoLocalSync");
       const found = {};
       for (const entry of fs.existsSync(root) ? fs.readdirSync(root, { recursive: true, withFileTypes: true }) : []) {
         if (entry.isFile()) {
@@ -171,7 +179,7 @@ export async function startAll({ courses, replace = [] }) {
       return found;
     },
     async close() {
-      await firefox.close();
+      await browser.close();
       toledo.close();
     },
   };

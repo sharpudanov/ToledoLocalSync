@@ -34,6 +34,10 @@ test("names that Firefox or Windows refuse are repaired", () => {
   assert.equal(cleanFileName("con.pdf"), "_con.pdf");
   assert.equal(cleanName("Constants"), "Constants");
   assert.equal(cleanFileName("shortcut.url"), "shortcut.url.download");
+  assert.equal(cleanFileName("100% notes~1.pdf"), "100_ notes_1.pdf");
+  assert.equal(cleanFileName("Chapter 1.2 test"), "Chapter 1_2 test");
+  assert.equal(cleanFileName("5. Mr. Smith.pdf"), "5. Mr. Smith.pdf");
+  assert.equal(cleanName("2.1 Faculty Vademecum"), "2.1 Faculty Vademecum");
 });
 
 test("a very long file name keeps its ending", () => {

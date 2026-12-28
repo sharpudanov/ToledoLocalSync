@@ -1,5 +1,5 @@
 // names.js: everything about file names, folder names and paths.
-// These functions only work with text. They do not talk to Toledo or to Firefox,
+// These functions only work with text. They do not talk to Toledo or to the browser,
 // so they are easy to test (see tests/names.test.mjs).
 
 // Windows refuses paths longer than about 260 characters. This is our limit for
@@ -47,8 +47,10 @@ function cleanName(name, maxLength = MAX_NAME_LENGTH) {
   name = name.replace(/:/g, " -");                    // ":" becomes " -"
   name = name.replace(/[<>"/\\|?*\x00-\x1f]/g, "_");  // other forbidden characters become "_"
   name = name.replace(/\s+/g, " ");                   // many spaces become one
-  name = name.replace(/\p{C}/gu, "");                 // invisible characters. Firefox refuses them.
-  name = name.trim().replace(/^[. ]+/, "");           // Firefox does not allow a dot at the start
+  name = name.replace(/\p{C}/gu, "");                 // invisible characters. Browsers refuse them.
+  name = name.replace(/%/g, "_");                     // browsers do this themselves. Now we know the real name.
+  name = name.replace(/~(?=\d)/g, "_");               // Edge refuses names such as "notes~1"
+  name = name.trim().replace(/^[. ]+/, "");           // no dot at the start
   name = name.slice(0, maxLength);
   name = name.replace(/[\ud800-\udbff]$/, "");        // half an emoji, if the cut went through one
   name = name.replace(/[. ]+$/, "");                  // Windows does not allow a dot or space at the end
@@ -67,7 +69,10 @@ function cleanFileName(name) {
     const stem = result.slice(0, result.length - extension.length);
     result = cleanName(stem, MAX_NAME_LENGTH - extension.length) + extension;
   }
-  // Firefox refuses to save shortcut files, because they can start programs.
+  // "Chapter 1.2 test" has no ending. But a browser thinks that ".2 test" is one, and
+  // refuses the name because of the space. So that dot becomes "_".
+  result = result.replace(/\.(?=[^.]* [^.]*$)/, "_");
+  // Browsers refuse to save shortcut files, because they can start programs.
   if (/\.(lnk|url|local|scf|desktop)$/i.test(result)) {
     result += ".download";
   }

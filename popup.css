@@ -1,6 +1,6 @@
 /* The popup is a tiny web page. This sets its size, font and colors. */
 :root {
-  color-scheme: light dark; /* follow the light or dark theme of Firefox */
+  color-scheme: light dark; /* follow the light or dark theme of the browser */
   --quiet: light-dark(#5b5b66, #b1b1bd);
   --line: light-dark(#d7d7db, #4a4a55);
   --accent: light-dark(#1d6fa5, #6cb8e6);

@@ -1,9 +1,10 @@
 {
-  "manifest_version": 2,
+  "manifest_version": 3,
   "name": "ToledoLocalSync",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Downloads all files of your Toledo courses into organized folders, and keeps them up to date.",
 
+  "minimum_chrome_version": "123",
   "browser_specific_settings": {
     "gecko": {
       "id": "toledolocalsync@sharpudanov.github.io",
@@ -12,21 +13,19 @@
     }
   },
 
-  "icons": { "48": "icon.svg", "96": "icon.svg" },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
 
-  "permissions": [
-    "downloads",
-    "storage",
-    "https://ultra.edu.kuleuven.cloud/*"
-  ],
+  "permissions": ["downloads", "downloads.ui", "offscreen", "storage"],
+  "host_permissions": ["https://ultra.edu.kuleuven.cloud/*"],
 
   "background": {
-    "scripts": ["names.js", "scan.js", "links.js", "background.js"]
+    "scripts": ["browser.js", "names.js", "scan.js", "links.js", "background.js"],
+    "service_worker": "background.js"
   },
 
-  "browser_action": {
+  "action": {
     "default_title": "ToledoLocalSync",
-    "default_icon": "icon.svg",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png" },
     "default_popup": "popup.html"
   }
 }

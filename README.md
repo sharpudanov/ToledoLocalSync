@@ -1,7 +1,7 @@
 # ToledoLocalSync
 
-A Firefox extension that downloads all files of a Toledo course (KU Leuven) into
-folders that match the course, and keeps them up to date.
+An extension for Firefox and Microsoft Edge that downloads all files of a Toledo course
+(KU Leuven) into folders that match the course, and keeps them up to date.
 
 Files are saved in `Downloads/ToledoLocalSync/<course name>/`.
 
@@ -21,11 +21,21 @@ Lecture videos are streams, so only their links are saved.
 
 ## Install
 
-You need Firefox 128 or newer.
+Download this repository (**Code → Download ZIP**) and unpack it. The same folder works in
+both browsers.
 
-1. Download this repository (**Code → Download ZIP**) and unpack it.
-2. Open `about:debugging#/runtime/this-firefox` in Firefox.
-3. Click **Load Temporary Add-on** and pick `manifest.json`.
+### Edge (123 or newer)
+
+1. Open `edge://extensions` and switch on **Developer mode**.
+2. Click **Load unpacked** and pick the folder that has `manifest.json` in it.
+
+It stays installed, as long as you do not move or delete the folder. The button is behind the
+puzzle piece in the toolbar.
+
+### Firefox (128 or newer)
+
+1. Open `about:debugging#/runtime/this-firefox`.
+2. Click **Load Temporary Add-on** and pick `manifest.json`.
 
 Firefox removes a temporary add-on when it closes, together with its list of courses
 and what it knows about file versions. Your files stay, and the extension recognizes them
@@ -41,11 +51,26 @@ by choosing "On your own".
 You can close the popup or switch tabs while it works. The button in the toolbar shows
 the progress, and afterwards how many files are new.
 
+### What is different in Edge
+
+- **Some files need your OK.** Edge does not save `.py`, `.js`, `.jar`, `.xml` and some other
+  types until you confirm. The extension leaves those files out and puts them in the links
+  page, so you can click them yourself. Save them in the same folder, and the next sync
+  recognizes them.
+- **Some endings change.** If Toledo says that a file such as `script.m` is plain text, Edge
+  saves it as `script.txt`. What is in the file stays the same.
+- **Switch off the question for every file.** If Edge asks what to do with each download, it does
+  that for every file of the course. You can switch it off in `edge://settings/downloads`.
+- Edge does not show its list of downloads while the extension is busy.
+
+You can use both browsers with the same Downloads folder. Files that the other browser
+saved are recognized, except the ones with a changed ending.
+
 ## Privacy
 
-The extension uses the Toledo login of your own Firefox and never sees or stores your
+The extension uses the Toledo login of your own browser and never sees or stores your
 password or cookies. It remembers your list of courses and the sizes and version numbers
-of downloaded files, only inside Firefox. It sends nothing to anyone.
+of downloaded files, only inside your browser. It sends nothing to anyone.
 
 The files belong to your teachers and the university. Downloading them for yourself is
 one thing, sharing them is another.
@@ -55,20 +80,21 @@ one thing, sharing them is another.
 | File | What it does |
 | --- | --- |
 | `scan.js` | finds everything in a course |
-| `names.js` | makes names and paths that Windows and Firefox accept |
+| `names.js` | makes names and paths that Windows and the browsers accept |
 | `background.js` | downloads the files and remembers what was saved |
 | `links.js` | builds the page with links and skipped items |
 | `popup.html`, `popup.css`, `popup.js` | the popup |
+| `browser.js`, `helper.html`, `helper.js` | what Edge needs to run the same code as Firefox |
 | `toledo_download.py` | an older version as a Python script, see `README.txt` |
 
-There is nothing to build or install. The tests need Node.js 22 or newer and Firefox:
+There is nothing to build or install. The tests need Node.js 22 or newer, Firefox and Edge:
 
 ```
-node --test tests/
+node --test --test-concurrency=4 tests/
 ```
 
-They start a separate, invisible Firefox with an empty profile and a fake Toledo on your
-own computer. If Firefox is not in `C:/Program Files/Mozilla Firefox`, put the path to it
-in the `FIREFOX` environment variable.
+They start separate, invisible browsers with an empty profile and a fake Toledo on your own
+computer, and take one to two minutes. If a browser is not in its usual place, put the path to
+it in the `FIREFOX` or `EDGE` environment variable.
 
 This is a personal project. It is not made or supported by KU Leuven or Blackboard.

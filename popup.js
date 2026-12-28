@@ -27,7 +27,7 @@ let shown = "";          // what is on the screen now, so we only redraw after a
 // for example { id: "_180428_1", kind: "courses" }.
 // Returns null if the address is not a Toledo course page.
 function getCourse(url) {
-  // Firefox only tells us the address of Toledo tabs (see "permissions" in
+  // The browser only tells us the address of Toledo tabs (see "host_permissions" in
   // manifest.json). For any other tab, url is empty.
   if (!url) {
     return null;
@@ -102,7 +102,7 @@ function makeResult(run) {
     return block;
   }
 
-  if (run.newFiles.length + run.updatedFiles.length + run.failed.length === 0) {
+  if (run.newFiles.length + run.updatedFiles.length + run.failed.length + run.blockedCount === 0) {
     block.append(make("p", "", "Everything is up to date."));
   }
   if (run.problemCount > 0) {
@@ -118,6 +118,10 @@ function makeResult(run) {
   if (run.largeFileCount > 0) {
     notes.push(count(run.largeFileCount, "large file") + " left out");
   }
+  if (run.blockedCount > 0) {
+    block.append(make("p", "", count(run.blockedCount, "file") + " not saved: your browser wants you to confirm " +
+                                "this type of file. Click " + (run.blockedCount === 1 ? "it" : "them") + " in the links page."));
+  }
   if (run.linkCount + run.skippedCount > 0) {
     notes.push(count(run.linkCount, "link") + " and " + count(run.skippedCount, "other item") + " in the links page");
   }
@@ -128,7 +132,7 @@ function makeResult(run) {
 
   const openButton = make("button", "", "Open folder");
   openButton.addEventListener("click", function () {
-    // Firefox can only show us a file that it saved itself. The links page is one.
+    // The browser can only show us a file that it saved itself. The links page is one.
     if (run.listId !== null) {
       browser.downloads.show(run.listId);
     } else {
@@ -221,7 +225,7 @@ async function refresh() {
 
 // Runs once when the popup opens.
 async function start() {
-  // Ask Firefox for the tab you are looking at right now.
+  // Ask the browser for the tab you are looking at right now.
   const tabs = await browser.tabs.query({ active: true, currentWindow: true });
   tabCourse = getCourse(tabs[0].url);
   await showSavedCourses();

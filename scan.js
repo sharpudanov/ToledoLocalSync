@@ -14,7 +14,7 @@ const SCAN_RETRY_WAITS = [1000, 4000];
 // Then it is a document, and we download it.
 const DOCUMENT_EXTENSIONS = [".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".odt", ".odp", ".ods"];
 
-const LOGIN_MESSAGE = "You are not logged in to Toledo. Log in to Toledo in Firefox and try again.";
+const LOGIN_MESSAGE = "You are not logged in to Toledo. Log in to Toledo in this browser and try again.";
 
 // An error that means: stop everything, trying the next folder or course is useless.
 class LoginError extends Error {}
@@ -38,7 +38,7 @@ async function isSentElsewhere(url, signal) {
 }
 
 // Asks Toledo for one piece of data and returns it as a JavaScript object.
-// "credentials: include" tells Firefox to send your Toledo login along,
+// "credentials: include" tells the browser to send your Toledo login along,
 // the same login your Toledo tab uses. We never see or store it ourselves.
 // "signal" is how the Cancel button stops us in the middle.
 async function getJson(path, signal) {
@@ -199,6 +199,15 @@ function parseDocument(html) {
   return { files, videos, links };
 }
 
+// The same, but it also works in Edge. There the background script cannot read HTML
+// itself, so it asks the invisible helper page (see helper.js).
+async function readDocument(html) {
+  if (typeof DOMParser !== "undefined") {
+    return parseDocument(html);
+  }
+  return browser.runtime.sendMessage({ type: "helper: read document", html: html });
+}
+
 // Finds the web address of an "external link" item.
 // Toledo puts it in the details of the item, under the name of the item type.
 function externalUrl(item) {
@@ -252,7 +261,7 @@ async function walk(courseId, contentId, folders, out, onFolder, signal) {
       }
     } else if (handler === "resource/x-bb-document") {
       // A document with files, videos and links inside its text.
-      const found = parseDocument((item.body || {}).rawText || "");
+      const found = await readDocument((item.body || {}).rawText || "");
       for (const f of found.files) {
         addFile(f.name, f.url, null, f.mimeType);
       }
@@ -288,6 +297,7 @@ async function walk(courseId, contentId, folders, out, onFolder, signal) {
 function describeType(handler) {
   const known = {
     "resource/x-bb-asmt-test-link": "test or assignment",
+    "resource/x-bb-asmt-survey-link": "survey",
     "resource/x-bb-assignment": "assignment",
     "resource/x-bb-blti-link": "tool inside Toledo",
     "resource/x-bb-externallink": "link to another website (Toledo gave no address)",

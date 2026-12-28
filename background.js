@@ -1,11 +1,15 @@
 // background.js: the part that does the long work.
 // The popup is destroyed every time it closes. This script keeps running
-// as long as Firefox is open, so a download continues when the popup is closed.
-// It can use the functions of names.js, scan.js and links.js, because
-// manifest.json loads those files first.
+// until the work is done, so a download continues when the popup is closed.
+// It can use the functions of names.js, scan.js and links.js. Firefox loads those
+// files first because manifest.json says so. In Edge we load them here.
+if (typeof importScripts === "function") {
+  importScripts("browser.js", "names.js", "scan.js", "links.js");
+}
 
 const PARALLEL = 3;  // how many files download at the same time. Keep this low, to be polite to Toledo.
 const ATTEMPTS = 3;  // how often we try one file before we call it failed
+const EDGE_STOPS = 8;  // how often we start one file again when Edge stops it by itself
 const STALL_SECONDS = 120; // a download that receives nothing for this long is started again
 const LIST_NAME = "Links and skipped items.html";
 
@@ -21,6 +25,7 @@ const MAX_FILE_SIZE = 50 * 1000 * 1000;
 const REASON_VIDEO = "video file";
 const REASON_LARGE = "larger than 50 MB";
 const REASON_LINK_ONLY = "the other website did not give us the file";
+const REASON_BLOCKED = "your browser wants you to confirm this type of file";
 
 // Files with these endings really are web pages (see isWrongPage).
 const WEB_EXTENSIONS = [".html", ".htm", ".xhtml", ".shtml", ".php", ".asp", ".aspx", ".jsp"];
@@ -50,7 +55,7 @@ function skipReason(file, includeVideos) {
 
 // One "job" is one click on a button. It has one course, or all your courses.
 // The popup asks for these notes twice per second.
-// "number" goes up by one for every job, so the popup can see that there was a new one.
+// "number" is different for every job, so the popup can see that there was a new one.
 let job = { number: 0, running: false, runs: [], abort: null };
 
 // The notes about one course inside a job.
@@ -66,13 +71,13 @@ function newRun(course) {
     updatedFiles: [],  // paths of newer versions of files you already had
     alreadyCount: 0,   // how many files were skipped because they are already on disk
     failed: [],        // { path, error } for every file that failed
-    listId: null,      // Firefox's number for the links page, used by "Open folder"
+    listId: null,      // the browser's number for the links page, used by "Open folder"
   };
 }
 
 // ---------- what we remember between runs ----------
 
-// Firefox keeps this for us in browser.storage.local:
+// The browser keeps this for us in browser.storage.local:
 //   courses:           { "_180428_1": { id, kind, name, folder, lastSync } }
 //   "files:_180428_1": { "<path>": { version, size } }
 // There is no login or other secret in it.
@@ -130,16 +135,19 @@ function isChanged(before, now) {
 // "includeVideos" is the checkbox in the popup: true = also download video files.
 async function runJob(courses, includeVideos) {
   job = {
-    number: job.number + 1,
+    number: Date.now(),
     running: true,
     runs: courses.map(newRun),
     abort: new AbortController(), // the Cancel button uses this to stop everything
   };
+  savedPaths = new Set();
   showBadge();
+  const ready = prepareBrowser();
   const signal = job.abort.signal;
 
   for (const run of job.runs) {
     try {
+      await ready;
       await syncCourse(run, includeVideos, signal);
       run.status = "done";
     } catch (error) {
@@ -155,9 +163,54 @@ async function runJob(courses, includeVideos) {
       }
     }
   }
+  await releaseBrowser();
   job.running = false;
   showBadge();
+  // The browser may stop this script when it has nothing to do, and then "job" is gone.
+  // So we keep the result for the popup, until the browser closes.
+  await browser.storage.session.set({ lastResult: summary() });
 }
+
+// ---------- getting the browser ready ----------
+
+// A browser stops a background script that seems to do nothing for 30 seconds.
+// Waiting for a big download looks like nothing. Asking the browser something small
+// now and then shows that we are still busy.
+const AWAKE_INTERVAL = 20000;
+let awakeTimer = null;
+
+// Runs before a job.
+async function prepareBrowser() {
+  awakeTimer = setInterval(() => browser.runtime.getPlatformInfo(), AWAKE_INTERVAL);
+  await showDownloadList(false);
+  if (browser.offscreen) {
+    // Only in Edge: open the invisible helper page (see helper.js).
+    await browser.offscreen.closeDocument().catch(function () {}); // from a job that was cut off
+    await browser.offscreen.createDocument({
+      url: "helper.html",
+      reasons: ["DOM_PARSER", "BLOBS"],
+      justification: "Read the documents of a course, and save the page with links.",
+    });
+  }
+}
+
+// Runs after a job.
+async function releaseBrowser() {
+  clearInterval(awakeTimer);
+  await showDownloadList(true);
+  if (browser.offscreen) {
+    await browser.offscreen.closeDocument().catch(function () {});
+  }
+}
+
+// Edge opens its list of downloads for every new file. With hundreds of files that is
+// very annoying, so we ask Edge not to do that during a job. Firefox has no such setting.
+async function showDownloadList(enabled) {
+  if (browser.downloads.setUiOptions) {
+    await browser.downloads.setUiOptions({ enabled: enabled }).catch(function () {});
+  }
+}
+showDownloadList(true); // in case an earlier job was cut off
 
 // The whole job for one course: scan, download all files, write the links page.
 async function syncCourse(run, includeVideos, signal) {
@@ -206,7 +259,7 @@ async function syncCourse(run, includeVideos, signal) {
 }
 
 // Writes the full list to the console.
-// Every item is its own line, because Firefox cuts off one very long text.
+// Every item is its own line, because browsers cut off one very long text.
 // console.group() makes a block with a title that you can fold open and closed.
 function logResult(course, result) {
   function logList(title, items, describe) {
@@ -228,28 +281,46 @@ function logResult(course, result) {
 // ---------- downloading ----------
 
 // Downloads that are running, and who is waiting for them.
-// Key: the download number Firefox gives us. Value: what to call when it ends.
+// Key: the download number the browser gives us.
+// Value: { path, ifExists, resolve, reject }, see downloadFile().
 const waiting = new Map();
 
-// Tells whoever waits for this download that it is finished or has failed.
-function settle(id, stateName, errorText) {
+// The file is something that the browser does not save without asking you.
+class BlockedError extends Error {}
+
+// Edge judges every download. With these answers it just continues.
+const FINE = ["safe", "accepted", "allowlistedByPolicy", "asyncScanning", "asyncLocalPasswordScanning", "deepScannedSafe"];
+
+// Looks how a download is doing, and tells whoever waits for it when there is news.
+async function inspect(id) {
+  const item = await findDownload(id);
   const waiter = waiting.get(id);
   if (!waiter) {
     return;
   }
-  if (stateName === "complete") {
-    waiting.delete(id);
-    waiter.resolve();
-  } else if (stateName === "interrupted") {
-    waiting.delete(id);
-    waiter.reject(new Error(errorText || "the download was interrupted"));
+  if (!item) {
+    waiter.reject(new Error("the download was removed"));
+  } else if (item.state === "interrupted") {
+    waiter.reject(new Error(item.error || "the download was interrupted"));
+  } else if (!item.filename) {
+    // Edge has not chosen the name yet. It will tell us when it has.
+  } else if (waiter.ifExists === "skip" && isAlreadyThere(item.filename, waiter.path)) {
+    waiter.resolve("exists");
+  } else if (item.danger && !FINE.includes(item.danger)) {
+    // Edge waits until you say that you trust the file. That is your choice, not ours.
+    waiter.reject(new BlockedError(REASON_BLOCKED));
+  } else {
+    savedPaths.add(item.filename.toLowerCase());
+    if (item.state === "complete") {
+      waiter.resolve("new");
+    }
   }
 }
 
-// Firefox calls this every time something changes about a download.
+// The browser calls this every time something changes about a download.
 browser.downloads.onChanged.addListener(function (change) {
-  if (change.state) {
-    settle(change.id, change.state.current, change.error && change.error.current);
+  if (waiting.has(change.id)) {
+    inspect(change.id);
   }
 });
 
@@ -268,7 +339,7 @@ function watchForStall(id) {
       lastBytes = item ? item.bytesReceived : -1;
       lastProgress = Date.now();
     } else if (Date.now() - lastProgress > STALL_SECONDS * 1000) {
-      settle(id, "interrupted", "no data received for " + STALL_SECONDS + " seconds");
+      waiting.get(id)?.reject(new Error("no data received for " + STALL_SECONDS + " seconds"));
     }
   }, STALL_SECONDS * 100);
   return function () {
@@ -281,20 +352,47 @@ function lastPart(path) {
   return path.replace(/\\/g, "/").split("/").pop();
 }
 
-// An extension may not look at your disk. But Firefox itself looks when a
+// An extension may not look at your disk. But the browser itself looks when a
 // download starts: if the file is already there, it does not replace it.
-// It picks a new name with a number, for example "notes(1).pdf".
-// This function tells us if that happened, by comparing the name Firefox
-// picked with the name we asked for.
-function isSecondCopy(actualPath, wantedPath) {
+// It picks a new name with a number: "notes(1).pdf" in Firefox, "notes (1).pdf" in Edge.
+// This function tells us if that happened, by comparing the name the browser
+// picked with the name we asked for. It returns the name of the file that was already
+// there, or "" if this is not a second copy.
+//
+// Edge can also change the ending. If Toledo says that "script.m" is plain text, Edge calls
+// it "script.txt", and we cannot stop that. So we accept another ending too.
+function firstCopyOf(actualPath, wantedPath) {
   const actual = lastPart(actualPath);
-  const wanted = lastPart(wantedPath).replace(/%/g, "_"); // Firefox writes "%" as "_"
-  // Take the last "(number)" out of the name Firefox picked.
-  const withoutNumber = actual.replace(/\(\d+\)(?=[^()]*$)/, "");
-  return actual !== wanted && withoutNumber === wanted;
+  const wanted = lastPart(wantedPath);
+  const ending = splitName(actual)[1];
+  const sameEnding = wanted.endsWith(ending) ? wanted : splitName(wanted)[0] + ending;
+  if (actual === sameEnding) {
+    return "";
+  }
+  // Take the last "(number)" out of the name the browser picked.
+  const withoutNumber = [
+    actual.replace(/\(\d+\)(?=[^()]*$)/, ""),
+    actual.replace(/ \(\d+\)(?=[^()]*$)/, ""),
+  ];
+  return withoutNumber.includes(sameEnding) ? sameEnding : "";
 }
 
-// Stops a download, removes what it saved, and takes it out of Firefox's download list.
+// Full paths of the files that this job saved or is saving, in lower case.
+let savedPaths = new Set();
+
+// Is the file already on disk from an earlier time?
+function isAlreadyThere(actualPath, wantedPath) {
+  const first = firstCopyOf(actualPath, wantedPath);
+  if (!first) {
+    return false;
+  }
+  // If this job saved that first copy a moment ago, it is another file. That happens in Edge
+  // when a folder has both "script.m" and "script.txt". Then we do want this one as well.
+  const folder = actualPath.slice(0, actualPath.length - lastPart(actualPath).length);
+  return !savedPaths.has((folder + first).toLowerCase());
+}
+
+// Stops a download, removes what it saved, and takes it out of the browser's download list.
 // "id" is always a download that we started ourselves, so this never touches a
 // file that was already on your disk.
 async function discard(id) {
@@ -319,11 +417,11 @@ async function discard(id) {
   }
 }
 
-// If Firefox was closed in the middle of an earlier run, unfinished downloads
+// If the browser was closed in the middle of an earlier run, unfinished downloads
 // stay behind: an empty file on disk and an entry in the download list.
 // The empty file would look like "already there". So we clean those up first.
 async function removeLeftovers(base) {
-  const marker = "/" + base.replace(/%/g, "_") + "/";
+  const marker = "/" + base + "/";
   const items = await browser.downloads.search({ state: "interrupted" });
   for (const item of items) {
     if (item.filename.replace(/\\/g, "/").includes(marker)) {
@@ -333,7 +431,7 @@ async function removeLeftovers(base) {
 }
 
 // When your login has expired, Toledo sends its login page instead of the file.
-// Firefox happily saves that page as "notes.pdf". This function notices it.
+// The browser happily saves that page as "notes.pdf". This function notices it.
 function isWrongPage(item, path) {
   return Boolean(item) && String(item.mime || "").startsWith("text/html") &&
          !WEB_EXTENSIONS.includes(extensionOf(path).toLowerCase());
@@ -342,12 +440,13 @@ function isWrongPage(item, path) {
 class WrongPageError extends Error {}
 
 // Downloads one address to one path and waits until it is completely saved.
-// Firefox's own download manager does the work, with your Toledo login.
+// The browser's own download manager does the work, with your Toledo login.
 // "ifExists" says what to do if the file is already on disk:
 //   "skip"      = do not touch it, and do not download anything.
-//   "number"    = keep it, and save the new one as "notes(1).pdf".
+//   "number"    = keep it, and save the new one with a number in its name.
 //   "overwrite" = replace it.
-// Returns { outcome, id }. The outcome is "new", or "exists" if it was skipped.
+// Returns { outcome, id, path }. The outcome is "new", or "exists" if it was skipped.
+// "path" is where it was really saved, because the browser can change the name a bit.
 async function downloadFile(url, path, ifExists, signal) {
   signal.throwIfAborted();
   const id = await browser.downloads.download({
@@ -358,41 +457,30 @@ async function downloadFile(url, path, ifExists, signal) {
   });
 
   const finished = new Promise(function (resolve, reject) {
-    waiting.set(id, { resolve: resolve, reject: reject });
+    waiting.set(id, { path: path, ifExists: ifExists, resolve: resolve, reject: reject });
   });
-  // An error can come before we get to "await finished" below. This line tells
-  // Firefox that we will still look at it.
-  finished.catch(function () {});
-
   function onCancel() {
-    settle(id, "interrupted", "cancelled");
+    waiting.get(id)?.reject(new Error("cancelled"));
   }
   signal.addEventListener("abort", onCancel);
   const stopWatching = watchForStall(id);
 
   try {
-    // Ask Firefox what it made of this download.
-    const item = await findDownload(id);
-
-    // Did Firefox pick a new name? Then the file is already on disk. Stop and skip.
-    if (item && ifExists === "skip" && isSecondCopy(item.filename, path)) {
-      await discard(id);
-      return { outcome: "exists", id: null };
-    }
-
-    // A very small file can be finished before we started waiting. Check once.
-    if (item) {
-      settle(id, item.state, item.error);
-    }
     if (signal.aborted) {
       onCancel();
     }
-    await finished;
-
-    if (isWrongPage(await findDownload(id), path)) {
+    // A very small file can be finished before we started waiting. So look once now.
+    inspect(id);
+    const outcome = await finished;
+    if (outcome === "exists") {
+      await discard(id); // stop the second copy
+      return { outcome: "exists", id: null, path: path };
+    }
+    const item = await findDownload(id);
+    if (isWrongPage(item, path)) {
       throw new WrongPageError("got a web page instead of the file");
     }
-    return { outcome: "new", id: id };
+    return { outcome: "new", id: id, path: path.slice(0, path.lastIndexOf("/") + 1) + lastPart(item.filename) };
   } catch (error) {
     await discard(id); // remove the unfinished or wrong file, so a next try starts clean
     throw error;
@@ -406,7 +494,9 @@ async function downloadFile(url, path, ifExists, signal) {
 // Tries one file up to ATTEMPTS times. Returns the same as downloadFile().
 // Python version: download()
 async function downloadWithRetries(file, path, ifExists, signal) {
-  for (let attempt = 1; ; attempt++) {
+  let attempt = 1;
+  let edgeStops = 0;
+  while (true) {
     try {
       return await downloadFile(file.url, path, ifExists, signal);
     } catch (error) {
@@ -414,12 +504,25 @@ async function downloadWithRetries(file, path, ifExists, signal) {
         throw error;
       }
       console.warn("Attempt " + attempt + " failed for " + path + ": " + error.message);
+
+      const cancelled = error.message === "USER_CANCELED";
+      if (cancelled && browser.downloads.setUiOptions && edgeStops < EDGE_STOPS) {
+        // Edge sometimes stops a new download by itself, when we have just cancelled another
+        // one. It says that you did it, but you cannot: its list is hidden during a job.
+        // So this does not count as an attempt.
+        edgeStops++;
+        await wait(200 * edgeStops);
+        continue;
+      }
       const useless =
         error instanceof WrongPageError ||         // the next try gives the same page
-        error.message === "USER_CANCELED";         // you cancelled it yourself
+        error instanceof BlockedError ||           // the browser will not change its mind
+        cancelled;                                 // you cancelled it yourself
       if (useless || attempt === ATTEMPTS) {
         throw error;
       }
+      await wait(500 * attempt);
+      attempt++;
     }
   }
 }
@@ -431,13 +534,12 @@ async function syncFile(run, memory, file, signal) {
 
   const first = await downloadWithRetries(file, file.path, "skip", signal);
   if (first.outcome === "new") {
-    run.newFiles.push(file.path);
+    run.newFiles.push(first.path);
   } else if (before && isChanged(before, now)) {
     // You have this file, but the professor replaced it since. We save the new version
     // next to the old one, because you may have written notes in yours.
     const path = updatedPath(file.path, new Date());
-    await downloadWithRetries(file, path, "number", signal);
-    run.updatedFiles.push(path);
+    run.updatedFiles.push((await downloadWithRetries(file, path, "number", signal)).path);
   } else {
     run.alreadyCount++;
   }
@@ -462,9 +564,9 @@ async function downloadAll(run, memory, signal) {
         if (signal.aborted) {
           return;
         }
-        if (file.linked) {
-          // A document on another website. The links page still has the link.
-          file.reason = REASON_LINK_ONLY;
+        if (file.linked || error instanceof BlockedError) {
+          // Not a real failure: you can still get this file with the links page.
+          file.reason = error instanceof BlockedError ? REASON_BLOCKED : REASON_LINK_ONLY;
           run.result.notDownloaded.push(file);
           run.result.files.splice(run.result.files.indexOf(file), 1);
           continue;
@@ -507,14 +609,22 @@ function courseUrl(course) {
 
 // Saves the page with links, videos and skipped items in the course folder.
 // An extension cannot write a file directly. So we put the text in memory
-// (a "Blob"), get a temporary address for it, and let Firefox download that.
+// (a "Blob"), get a temporary address for it, and let the browser download that.
+// In Edge only the helper page can make such an address (see helper.js).
+async function makeAddress(page) {
+  if (URL.createObjectURL) {
+    return URL.createObjectURL(new Blob([page], { type: "text/html;charset=utf-8" }));
+  }
+  return browser.runtime.sendMessage({ type: "helper: make address", page: page });
+}
+
 async function writeLinksPage(run, signal) {
   const page = makeLinksPage(run.result, courseUrl(run.course), new Date());
   if (!page) {
     return;
   }
   const path = run.result.base + "/" + LIST_NAME;
-  const address = URL.createObjectURL(new Blob([page], { type: "text/html;charset=utf-8" }));
+  const address = await makeAddress(page);
   try {
     // This file is made fresh on every run, so replacing the old one is right.
     run.listId = (await downloadFile(address, path, "overwrite", signal)).id;
@@ -525,7 +635,8 @@ async function writeLinksPage(run, signal) {
     console.error("FAILED " + path + ": " + error.message);
     run.failed.push({ path: path, error: error.message });
   } finally {
-    URL.revokeObjectURL(address); // free the memory
+    // Free the memory. In Edge that happens when the helper page closes.
+    URL.revokeObjectURL?.(address);
   }
 }
 
@@ -551,8 +662,8 @@ function showBadge() {
       color = "#2e7d32";
     }
   }
-  browser.browserAction.setBadgeBackgroundColor({ color: color });
-  browser.browserAction.setBadgeText({ text: text });
+  browser.action.setBadgeBackgroundColor({ color: color });
+  browser.action.setBadgeText({ text: text });
 }
 
 // ---------- talking to the popup ----------
@@ -581,6 +692,7 @@ function summary() {
         failed: run.failed,
         videoFileCount: left.filter((file) => file.reason === REASON_VIDEO).length,
         largeFileCount: left.filter((file) => file.reason === REASON_LARGE).length,
+        blockedCount: left.filter((file) => file.reason === REASON_BLOCKED).length,
         linkCount: result ? result.links.length + result.videos.length : 0,
         skippedCount: result ? result.skipped.length : 0,
         problemCount: result ? result.problems.length : 0,
@@ -589,9 +701,8 @@ function summary() {
   };
 }
 
-// The popup talks to this script by sending messages.
-// Whatever we return here is the answer the popup gets.
-browser.runtime.onMessage.addListener(async function (message) {
+// Does what the popup asks, and returns the notes.
+async function answer(message) {
   if (message.type === "start" && !job.running) {
     // Start the job. We do not wait for it to finish.
     runJob(message.courses, message.includeVideos);
@@ -601,10 +712,24 @@ browser.runtime.onMessage.addListener(async function (message) {
   }
   if (message.type === "opened" && !job.running) {
     // You have seen the result, so the text on the button can go.
-    browser.browserAction.setBadgeText({ text: "" });
+    browser.action.setBadgeText({ text: "" });
   }
   if (message.type === "forgetCourse" && !job.running) {
     await forgetCourse(message.courseId);
   }
+  if (job.number === 0) {
+    // This script was just started. Maybe there is a result from before.
+    const { lastResult } = await browser.storage.session.get("lastResult");
+    if (lastResult && job.number === 0) {
+      return lastResult;
+    }
+  }
   return summary();
+}
+
+// The popup talks to this script by sending messages. The answer comes a bit later.
+// "return true" tells the browser to wait for it.
+browser.runtime.onMessage.addListener(function (message, sender, sendResponse) {
+  answer(message).then(sendResponse);
+  return true;
 });

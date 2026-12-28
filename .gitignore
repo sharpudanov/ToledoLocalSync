@@ -8,10 +8,13 @@
 !/README.txt
 !/TODO.md
 !/manifest.json
-!/icon.svg
+!/icons/
+!/browser.js
 !/names.js
 !/scan.js
 !/links.js
+!/helper.html
+!/helper.js
 !/background.js
 !/popup.html
 !/popup.css
