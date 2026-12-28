@@ -120,7 +120,10 @@ function addPaths(result) {
   // First round: find the folders that must get a shorter name.
   // We decide per folder, not per file, so all files of one folder stay together.
   for (const file of result.files) {
-    const name = cleanFileName(file.name);
+    // A page (see pages.js) used to be saved as separate blocks. We still count with the length of
+    // those names. Otherwise folders could get another name, and you would get everything twice.
+    const oldNames = (file.pieces || []).map((piece) => piece.name).sort((a, b) => b.length - a.length);
+    const name = cleanFileName(oldNames[0] || file.name);
     while (true) {
       const names = folderNames(file);
       if ([base].concat(names, [name]).join("/").length <= MAX_PATH_LENGTH) {

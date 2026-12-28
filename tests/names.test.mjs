@@ -11,6 +11,7 @@ const context = vm.createContext({});
 for (const name of ["names.js", "links.js"]) {
   vm.runInContext(fs.readFileSync(new URL("../" + name, import.meta.url), "utf8"), context);
 }
+const manifest = JSON.parse(fs.readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
 const { cleanName, cleanFileName, extensionOf, withExtension, updatedPath, addPaths, makeLinksPage } = context;
 
 function pathsOf(files, base = "ToledoLocalSync/Course") {
@@ -72,6 +73,22 @@ test("long paths fit, and files of one folder stay together", () => {
   }
   assert.equal(new Set(paths).size, 3);
   assert.equal(new Set(paths.map((p) => p.slice(0, p.lastIndexOf("/")))).size, 1);
+});
+
+test("a page made of blocks does not change the names of folders", () => {
+  const folders = ["First " + "a".repeat(90), "Second " + "b".repeat(70)];
+  const block = "UNSAFE_HTML_20230314145554.html";
+  const before = pathsOf([[folders, block]])[0];
+  const result = { base: "ToledoLocalSync/Course", files: [{ folders, name: "t".repeat(100) + ".html", pieces: [{ name: block }] }] };
+  addPaths(result);
+  const { path } = result.files[0];
+  assert.equal(path.slice(0, path.lastIndexOf("/")), before.slice(0, before.lastIndexOf("/")));
+  assert.ok(path.length <= 225 && path.endsWith("t.html"));
+});
+
+test("browser.js has the same version as manifest.json", () => {
+  const code = fs.readFileSync(new URL("../browser.js", import.meta.url), "utf8");
+  assert.equal(code.match(/CODE_VERSION = "(.*)"/)[1], manifest.version);
 });
 
 test("a newer version gets the date in its name", () => {

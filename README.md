@@ -8,6 +8,9 @@ Files are saved in `Downloads/ToledoLocalSync/<course name>/`.
 ## What it does
 
 - Downloads every file of a course, including files inside documents.
+- Saves a document with HTML blocks as one page, with its pictures inside. You can read it
+  without internet. Exercises and tabs in it keep working, but a video or another website
+  inside the page still needs internet, and sometimes your Toledo login.
 - Skips files you already have, so you can run it as often as you like.
 - Notices when a file was replaced on Toledo. The new version is saved next to
   yours as `notes (updated 2026-12-28).pdf`. Your own copy is never changed.
@@ -43,6 +46,11 @@ the next time. To install it permanently, Firefox requires a signed version. You
 it for yourself for free at [addons.mozilla.org](https://addons.mozilla.org/developers/)
 by choosing "On your own".
 
+### After an update
+
+Click **Reload** on the extension in `edge://extensions` (or `about:debugging` in Firefox). If you
+forget it, the popup asks you to.
+
 ## Use
 
 1. Log in to Toledo and open a course.
@@ -59,9 +67,13 @@ the progress, and afterwards how many files are new.
   recognizes them.
 - **Some endings change.** If Toledo says that a file such as `script.m` is plain text, Edge
   saves it as `script.txt`. What is in the file stays the same.
+- **Office files.** Edge can open Word, Excel and PowerPoint files in Microsoft's online viewer
+  instead of saving them. The extension gets these files itself, so that does not happen.
 - **Switch off the question for every file.** If Edge asks what to do with each download, it does
   that for every file of the course. You can switch it off in `edge://settings/downloads`.
 - Edge does not show its list of downloads while the extension is busy.
+- Edge shows an "Errors" button with `'background.scripts' requires manifest version of 2 or
+  lower`. That is harmless: the line is for Firefox, and Edge skips it.
 
 You can use both browsers with the same Downloads folder. Files that the other browser
 saved are recognized, except the ones with a changed ending.
@@ -83,6 +95,7 @@ one thing, sharing them is another.
 | `names.js` | makes names and paths that Windows and the browsers accept |
 | `background.js` | downloads the files and remembers what was saved |
 | `links.js` | builds the page with links and skipped items |
+| `pages.js` | joins the HTML blocks of a document into one page |
 | `popup.html`, `popup.css`, `popup.js` | the popup |
 | `browser.js`, `helper.html`, `helper.js` | what Edge needs to run the same code as Firefox |
 | `toledo_download.py` | an older version as a Python script, see `README.txt` |

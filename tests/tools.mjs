@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const EXTENSION_FILES = ["manifest.json", "icons", "browser.js", "names.js", "scan.js", "links.js", "background.js",
+const EXTENSION_FILES = ["manifest.json", "icons", "browser.js", "names.js", "scan.js", "links.js", "pages.js", "background.js",
   "helper.html", "helper.js", "popup.html", "popup.css", "popup.js"];
 
 export function sleep(ms) {
@@ -23,6 +23,8 @@ export function copyExtension(source, target, host, replace) {
     let text = fs.readFileSync(from, "utf8");
     if (name === "manifest.json") {
       text = text.replaceAll("https://ultra.edu.kuleuven.cloud/*", "http://127.0.0.1/*");
+      text = text.replaceAll("https://*.files.blackboard.com/*", "http://localhost/*"); // the storage server
+      text = text.replaceAll("https://alt-61d42c1e6231a.blackboard.com/*", "http://localhost/*"); // the server with HTML blocks
     } else {
       text = text.replaceAll("https://ultra.edu.kuleuven.cloud", host);
     }

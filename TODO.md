@@ -1,5 +1,13 @@
 # ToledoLocalSync: TODO
 
+## Done in 0.4.0
+- Files called `UNSAFE_HTML_*.html` are gone. They are blocks of one document, so they are joined
+  into one page with the name of the document and with the pictures inside.
+- In Edge the extension gets Word, Excel and PowerPoint files itself, so they cannot end up in
+  Microsoft's online viewer.
+- After an update the popup asks you to reload the extension. Without that, the old background
+  script used new files, and the links page only said "undefined".
+
 ## Done in 0.3.0
 - Works in Edge too, from the same folder.
 - Files without an ending and with a dot in the name, such as `Chapter 1.2 test`, can be saved.
@@ -17,8 +25,11 @@ The tests use a fake Toledo. These parts are based on how Blackboard usually wor
 - How often does Edge change an ending or hold a file back? That depends on what Toledo says
   about the type of each file.
 
+- Can the extension read the HTML blocks and pictures with your login? They are on other servers
+  (`alt-61d42c1e6231a.blackboard.com` and `files.blackboard.com`). If not, you get the separate
+  `UNSAFE_HTML_*.html` files as before.
+
 ## Later
 - `resource/x-bb-blti-link` (self-tests, knowledge clips, lab reports in Integrated Lab): the links
   page opens the course page, not the item itself. The address of a single item is not known yet.
-- `UNSAFE_HTML_*.html`: these small pages only wrap one link. They are still saved as files.
-  Reading them needs permission for the storage server that Toledo sends us to.
+- A document without HTML blocks is not saved as a page. Only its files and links are.

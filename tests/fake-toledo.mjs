@@ -33,7 +33,7 @@ export async function startToledo() {
       response.statusCode = 401;
       return response.end("{}");
     }
-    if (toledo.mode !== "logged in" || !hasCookie) {
+    if (!url.pathname.startsWith("/storage/") && (toledo.mode !== "logged in" || !hasCookie)) {
       response.statusCode = 302;
       // "localhost" instead of "127.0.0.1": for a browser that is another website.
       response.setHeader("location", `http://localhost:${server.address().port}/login`);
@@ -59,10 +59,23 @@ export async function startToledo() {
       return response.end(JSON.stringify({ results: items.slice(from, from + 2), paging }));
     }
 
-    const file = toledo.files[url.pathname];
+    // Toledo keeps its files on a storage server with another name, and sends the browser there.
+    // For a browser "localhost" is another website than "127.0.0.1".
+    if (url.pathname.startsWith("/bbcswebdav/") && toledo.files[url.pathname]?.stored) {
+      response.statusCode = 302;
+      response.setHeader("location", `http://localhost:${server.address().port}/storage${url.pathname}`);
+      return response.end();
+    }
+    const file = toledo.files[url.pathname.replace("/storage", "")];
     if (!file) {
       response.statusCode = 404;
       return response.end("not found");
+    }
+    if (file.type?.includes("officedocument") && file.stored && /Edg\//.test(request.headers["user-agent"]) && request.headers["sec-fetch-mode"] !== "cors") {
+      // A normal download of an Office file. The real Edge would open Microsoft's viewer now,
+      // and the download would never get any data.
+      toledo.openedViewer = true;
+      return;
     }
     response.setHeader("content-type", file.type || "application/pdf");
     if (file.hang > 0) {

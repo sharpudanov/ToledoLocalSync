@@ -18,6 +18,8 @@ const busyText = document.getElementById("busyText");
 const bar = document.getElementById("bar");
 const cancelButton = document.getElementById("cancel");
 const resultsSection = document.getElementById("results");
+const outdatedSection = document.getElementById("outdated");
+const reloadButton = document.getElementById("reload");
 
 let tabCourse = null;    // the course in the tab you are looking at: { id, kind }
 let savedCourses = [];   // the courses you downloaded before
@@ -145,9 +147,14 @@ function makeResult(run) {
 
 // Shows in the popup what background.js is doing.
 function render(state) {
+  // An old background script does not fit with new files. See browser.js.
+  const isOutdated = state.version !== CODE_VERSION;
+  outdatedSection.hidden = !isOutdated;
+  reloadButton.disabled = state.running;
+
   // No second job while one is running.
   for (const element of [startButton, startAllButton, videosBox, ...courseList.querySelectorAll("button")]) {
-    element.disabled = state.running;
+    element.disabled = state.running || isOutdated;
   }
 
   // Drawing again closes the lists you folded open. So we only do it after a change.
@@ -239,6 +246,7 @@ async function start() {
   startButton.addEventListener("click", () => startJob([tabCourse]));
   startAllButton.addEventListener("click", () => startJob(savedCourses));
   cancelButton.addEventListener("click", () => browser.runtime.sendMessage({ type: "cancel" }));
+  reloadButton.addEventListener("click", () => browser.runtime.reload()); // this also closes the popup
 
   // Show the current state now, and again twice per second.
   await browser.runtime.sendMessage({ type: "opened" });

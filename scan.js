@@ -137,6 +137,20 @@ function nameFromUrl(url) {
   }
 }
 
+// The information that Toledo puts in a link to a file: {"linkName": "notes.pdf", ...}
+function readMeta(link) {
+  try {
+    return JSON.parse(link.getAttribute("data-bbfile")) || {};
+  } catch (error) {
+    return {};
+  }
+}
+
+// Is this one block of a document, that Toledo keeps in a file of its own? See pages.js.
+function isPiece(name) {
+  return /^UNSAFE_HTML_\d+/i.test(name || "");
+}
+
 // A Toledo "document" is a piece of HTML. Files and videos are links inside it:
 //   <a data-bbfile="{...json...}" href="...">
 // This function finds those links, and the normal links to other websites.
@@ -145,6 +159,7 @@ function parseDocument(html) {
   const files = [];  // { name, url, mimeType }
   const videos = []; // { title, url }
   const links = [];  // { title, url }
+  const pieces = []; // { name, url }, blocks that belong together on one page
 
   // DOMParser is built into the browser. It reads HTML text without running it.
   const page = new DOMParser().parseFromString(html, "text/html");
@@ -153,8 +168,7 @@ function parseDocument(html) {
     const href = link.getAttribute("href") || link.getAttribute("src");
     const text = (link.textContent || "").replace(/\s+/g, " ").trim();
 
-    const raw = link.getAttribute("data-bbfile");
-    if (!raw) {
+    if (!link.getAttribute("data-bbfile")) {
       // A normal link or an embedded page, for example a YouTube video.
       const url = fullUrl(href);
       if (url && !href.startsWith("#")) {
@@ -163,12 +177,7 @@ function parseDocument(html) {
       continue;
     }
 
-    let meta = {};
-    try {
-      meta = JSON.parse(raw) || {};
-    } catch (error) {
-      meta = {};
-    }
+    const meta = readMeta(link);
 
     // Kaltura lecture videos. We only keep the link.
     if (meta.bbtype === "embedded-app" || link.getAttribute("data-bbtype") === "embedded-app") {
@@ -186,6 +195,10 @@ function parseDocument(html) {
 
     const url = fullUrl(href);
     const title = meta.linkName || text;
+    if (isPiece(title) && url) {
+      pieces.push({ name: withExtension(title, "text/html"), url: url });
+      continue;
+    }
     // Toledo also wraps links to other websites like this, for example YouTube.
     // Downloading those would only save a useless web page.
     const isFile = !url || isToledoFile(url) || isDocumentUrl(url) ||
@@ -196,7 +209,7 @@ function parseDocument(html) {
       links.push({ title: title || url, url: url });
     }
   }
-  return { files, videos, links };
+  return { files, videos, links, pieces, text: page.body.textContent };
 }
 
 // The same, but it also works in Edge. There the background script cannot read HTML
@@ -243,6 +256,19 @@ async function walk(courseId, contentId, folders, out, onFolder, signal) {
     }
   }
 
+  // A document with HTML blocks becomes one page. "text" is only used to notice changes.
+  function addPage(title, html, pieces, text) {
+    // Toledo calls the inside of a document "ultraDocumentBody". The folder has the real name.
+    const isRealTitle = title !== "untitled" && title !== "ultraDocumentBody" && !isPiece(title);
+    const name = isRealTitle ? title : folders[folders.length - 1] || "Course page";
+    const numbers = pieces.map((piece) => (piece.url.match(/xid-(\d+_\d+)/) || [])[1] || piece.name);
+    out.files.push({
+      folders: folders, name: name + ".html", url: pieces[0].url, size: null, mimeType: "text/html",
+      title: name, html: html, pieces: pieces, version: numbers.join(" ") + " " + shortCode(text),
+    });
+  }
+
+  const loosePieces = []; // blocks that are not in a document. We put them together.
   for (const item of await getChildren(courseId, contentId, signal)) {
     const handler = item.contentHandler || "";
     const title = item.title || "untitled";
@@ -251,7 +277,9 @@ async function walk(courseId, contentId, folders, out, onFolder, signal) {
     if (file) {
       // A normal uploaded file.
       const name = withExtension(file.fileName || title, file.mimeType);
-      if (file.permanentUrl) {
+      if (isPiece(name) && fullUrl(file.permanentUrl)) {
+        loosePieces.push({ name: name, url: fullUrl(file.permanentUrl) });
+      } else if (file.permanentUrl) {
         addFile(name, fullUrl(file.permanentUrl), file.fileSize || null, file.mimeType || "");
       } else {
         // Toledo gave no download address. This happens when the professor has
@@ -261,7 +289,11 @@ async function walk(courseId, contentId, folders, out, onFolder, signal) {
       }
     } else if (handler === "resource/x-bb-document") {
       // A document with files, videos and links inside its text.
-      const found = await readDocument((item.body || {}).rawText || "");
+      const html = (item.body || {}).rawText || "";
+      const found = await readDocument(html);
+      if (found.pieces.length > 0) {
+        addPage(title, html, found.pieces, found.text);
+      }
       for (const f of found.files) {
         addFile(f.name, f.url, null, f.mimeType);
       }
@@ -291,6 +323,18 @@ async function walk(courseId, contentId, folders, out, onFolder, signal) {
       out.skipped.push({ folders: folders, title: title, type: describeType(handler) });
     }
   }
+  if (loosePieces.length > 0) {
+    addPage("untitled", "", loosePieces, "");
+  }
+}
+
+// Turns a text into a short number. Another text almost always gives another number.
+function shortCode(text) {
+  let code = 0;
+  for (let i = 0; i < text.length; i++) {
+    code = (code * 31 + text.charCodeAt(i)) | 0; // "| 0" keeps it a normal whole number
+  }
+  return String(code);
 }
 
 // Turns Toledo's name for a type of item into something readable.

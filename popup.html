@@ -7,6 +7,12 @@
 <body>
   <h1>ToledoLocalSync</h1>
 
+  <!-- Only visible after an update, while the browser still uses the old background script. -->
+  <section id="outdated" hidden>
+    <p class="bad">The extension was updated. Reload it before you sync again.</p>
+    <button id="reload" class="main">Reload the extension</button>
+  </section>
+
   <!-- The course in the tab you are looking at. popup.js fills this in. -->
   <p id="status">Checking this tab...</p>
   <button id="start" class="main" hidden>Download this course</button>

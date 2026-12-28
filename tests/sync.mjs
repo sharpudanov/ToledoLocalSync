@@ -11,12 +11,14 @@ export function testSync(browserName) {
   let app;
   let lectures;
   let notes;
+  let report;
 
   before(async () => {
     app = await startAll({
       browserName,
       courses(toledo) {
         notes = toledo.file("notes.pdf", "version one");
+        report = toledo.file("report.docx", "word one", { stored: true, type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
         toledo.files["/bbcswebdav/xid-1_1"] = { body: "embedded" };
         const embedded = bbfile({ linkName: "Exercises Module 1", mimeType: "application/pdf" }, "/bbcswebdav/xid-1_1");
         lectures = [
@@ -25,6 +27,7 @@ export function testSync(browserName) {
           toledo.file("100% sure.pdf", "percent"),
           toledo.file(".hidden\u200b.pdf", "strange name"),
           toledo.file("L".repeat(150) + ".pdf", "long name"),
+          report,
           // Edge calls the first one "script.txt" too. It must still save both.
           toledo.file("script.m", "matlab", { type: "text/plain" }),
           toledo.file("script.txt", "text", { type: "text/plain" }),
@@ -85,12 +88,13 @@ export function testSync(browserName) {
       "Maths - Part 1/Lectures/Exercises Module 1.pdf": "embedded",
       "Maths - Part 1/Lectures/Chapter 1_2 test": "no ending",
       "Maths - Part 1/Lectures/notes_1.pdf": "strange for Edge",
+      "Maths - Part 1/Lectures/report.docx": "word one",
       ...(browserName === "firefox" ? { "Maths - Part 1/Lectures/program.py": "python" } : {}),
       "Maths - Part 1/_Aux/page.html": "<p>a real web page</p>",
       "Maths - Part 1/Busy/later.pdf": "later",
     });
     assert.equal(run.status, "done");
-    assert.equal(run.newFiles.length, browserName === "firefox" ? 13 : 12);
+    assert.equal(run.newFiles.length, browserName === "firefox" ? 14 : 13);
     assert.deepEqual(run.failed, []);
     assert.equal(run.problemCount, 1);
   });
@@ -122,10 +126,15 @@ export function testSync(browserName) {
 
   test("a second sync downloads nothing and makes no copies", async () => {
     const before = Object.keys(app.disk());
+    app.toledo.requests.length = 0;
     const { runs: [run] } = await app.sync();
+    if (browserName === "edge") {
+      // Edge must see that the Word file is there without getting it again.
+      assert.deepEqual(app.toledo.requests.filter((address) => address.startsWith("/storage/")), []);
+    }
     assert.deepEqual(Object.keys(app.disk()), before);
-    assert.equal(run.alreadyCount, 13);
-    assert.match(await app.text(), /13 already there/);
+    assert.equal(run.alreadyCount, 14);
+    assert.match(await app.text(), /14 already there/);
   });
 
   test("a replaced file is saved next to your own version", async () => {
@@ -147,6 +156,19 @@ export function testSync(browserName) {
     const again = await app.sync();
     assert.equal(again.runs[0].updatedFiles.length, 0);
     assert.equal(Object.keys(app.disk()).length, Object.keys(disk).length);
+  });
+
+  test("a replaced Word file is saved too, without Microsoft's viewer", async () => {
+    const file = report.contentDetail["resource/x-bb-file"].file;
+    app.toledo.files[file.permanentUrl].body = "word two, longer";
+    file.fileSize = 16;
+    const { runs: [run] } = await app.sync();
+    const disk = app.disk();
+    assert.equal(disk["Maths - Part 1/Lectures/report.docx"], "word one");
+    assert.equal(run.updatedFiles.length, 1);
+    assert.match(run.updatedFiles[0], /report \(updated [\d-]+\)\.docx$/);
+    assert.equal(disk[run.updatedFiles[0].replace("ToledoLocalSync/", "")], "word two, longer");
+    assert.equal(app.toledo.openedViewer, undefined);
   });
 
   test("sync all does every course, and equal names do not mix", async () => {

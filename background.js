@@ -21,6 +21,10 @@ const VIDEO_EXTENSIONS = [".mp4", ".mov", ".m4v", ".mkv", ".avi", ".wmv", ".webm
 // One MB is about a million bytes, so this is 50 MB.
 const MAX_FILE_SIZE = 50 * 1000 * 1000;
 
+// Edge can show these files in Microsoft's online viewer (see saveFile).
+const OFFICE_EXTENSIONS = [".doc", ".docx", ".docm", ".dotx", ".xls", ".xlsx", ".xlsm", ".xlsb",
+  ".ppt", ".pptx", ".pptm", ".pps", ".ppsx", ".potx"];
+
 // The reasons why a file can be left out.
 const REASON_VIDEO = "video file";
 const REASON_LARGE = "larger than 50 MB";
@@ -116,6 +120,9 @@ function folderFor(course, courses) {
 // What we remember of a file, to notice later that the professor replaced it.
 // Toledo gives every upload its own number: ".../xid-123456_1".
 function fingerprint(file) {
+  if (file.version) {
+    return { version: file.version, size: null }; // a page made of blocks
+  }
   const match = file.url.match(/\/[^?]*?[xr]id-(\d+_\d+)/);
   return { version: match ? match[1] : null, size: file.size };
 }
@@ -189,7 +196,7 @@ async function prepareBrowser() {
     await browser.offscreen.createDocument({
       url: "helper.html",
       reasons: ["DOM_PARSER", "BLOBS"],
-      justification: "Read the documents of a course, and save the page with links.",
+      justification: "Read the documents of a course, and make the pages that we save.",
     });
   }
 }
@@ -233,6 +240,7 @@ async function syncCourse(run, includeVideos, signal) {
   result.notDownloaded = [];
   for (const file of all) {
     file.reason = skipReason(file, includeVideos);
+    file.courseAddress = courseUrl(course);
     (file.reason ? result.notDownloaded : result.files).push(file);
   }
   run.result = result;
@@ -304,6 +312,8 @@ async function inspect(id) {
     waiter.reject(new Error(item.error || "the download was interrupted"));
   } else if (!item.filename) {
     // Edge has not chosen the name yet. It will tell us when it has.
+  } else if (waiter.ifExists === "only look") {
+    waiter.resolve(isAlreadyThere(item.filename, waiter.path) ? "exists" : "absent");
   } else if (waiter.ifExists === "skip" && isAlreadyThere(item.filename, waiter.path)) {
     waiter.resolve("exists");
   } else if (item.danger && !FINE.includes(item.danger)) {
@@ -445,7 +455,9 @@ class WrongPageError extends Error {}
 //   "skip"      = do not touch it, and do not download anything.
 //   "number"    = keep it, and save the new one with a number in its name.
 //   "overwrite" = replace it.
+//   "only look" = save nothing at all. We only want to know if the file is there.
 // Returns { outcome, id, path }. The outcome is "new", or "exists" if it was skipped.
+// After "only look" it is "exists" or "absent".
 // "path" is where it was really saved, because the browser can change the name a bit.
 async function downloadFile(url, path, ifExists, signal) {
   signal.throwIfAborted();
@@ -472,9 +484,9 @@ async function downloadFile(url, path, ifExists, signal) {
     // A very small file can be finished before we started waiting. So look once now.
     inspect(id);
     const outcome = await finished;
-    if (outcome === "exists") {
+    if (outcome !== "new") {
       await discard(id); // stop the second copy
-      return { outcome: "exists", id: null, path: path };
+      return { outcome: outcome, id: null, path: path };
     }
     const item = await findDownload(id);
     if (isWrongPage(item, path)) {
@@ -491,6 +503,63 @@ async function downloadFile(url, path, ifExists, signal) {
   }
 }
 
+// Asks the invisible helper page to do something, and stops waiting after Cancel.
+function askHelper(message, signal) {
+  const cancelled = new Promise(function (resolve, reject) {
+    signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+  });
+  return Promise.race([browser.runtime.sendMessage(message), cancelled]);
+}
+
+// Saves something that is not simply an address on Toledo.
+// "getContent" gets or makes it, and returns { address } with a temporary address inside the
+// browser, or { error }. Returns the same as downloadFile().
+async function saveContent(getContent, path, ifExists, signal) {
+  if (ifExists === "skip") {
+    // First look if the file is there, so we do not get everything again at each sync.
+    const nothing = await makeAddress("-", "application/octet-stream");
+    const look = await downloadFile(nothing, path, "only look", signal);
+    forgetAddress(nothing);
+    if (look.outcome === "exists") {
+      return look;
+    }
+  }
+  const answer = await getContent();
+  if (answer.isWebPage) {
+    throw new WrongPageError("got a web page instead of the file");
+  }
+  if (answer.error) {
+    throw new Error(answer.error);
+  }
+  try {
+    return await downloadFile(answer.address, path, ifExists, signal);
+  } finally {
+    forgetAddress(answer.address);
+  }
+}
+
+// Makes one page out of the blocks of a document (see pages.js). Returns { address } or { error }.
+function getPage(file, courseAddress, signal) {
+  const request = { title: file.title, html: file.html, pieces: file.pieces, courseUrl: courseAddress };
+  return browser.offscreen
+    ? askHelper({ type: "helper: make page", request: request }, signal)
+    : makePageAddress(request, signal);
+}
+
+// Saves a file in the way that it needs. Returns the same as downloadFile().
+function saveFile(file, path, ifExists, signal) {
+  if (file.pieces) {
+    return saveContent(() => getPage(file, file.courseAddress, signal), path, ifExists, signal);
+  }
+  // Only in Edge: Word, Excel and PowerPoint files. With a normal download, Edge can decide to
+  // open them in Microsoft's online viewer. Then nothing is saved, and the address of your file
+  // goes to Microsoft. So we get the file ourselves. The viewer cannot open a temporary address.
+  if (browser.offscreen && OFFICE_EXTENSIONS.includes(extensionOf(path).toLowerCase())) {
+    return saveContent(() => askHelper({ type: "helper: fetch file", url: file.url }, signal), path, ifExists, signal);
+  }
+  return downloadFile(file.url, path, ifExists, signal);
+}
+
 // Tries one file up to ATTEMPTS times. Returns the same as downloadFile().
 // Python version: download()
 async function downloadWithRetries(file, path, ifExists, signal) {
@@ -498,7 +567,7 @@ async function downloadWithRetries(file, path, ifExists, signal) {
   let edgeStops = 0;
   while (true) {
     try {
-      return await downloadFile(file.url, path, ifExists, signal);
+      return await saveFile(file, path, ifExists, signal);
     } catch (error) {
       if (signal.aborted) {
         throw error;
@@ -546,6 +615,20 @@ async function syncFile(run, memory, file, signal) {
   memory[file.path] = now;
 }
 
+// We could not make a page out of the blocks of a document. Then you get the blocks themselves.
+async function syncPieces(run, memory, file, signal) {
+  const folder = file.path.slice(0, file.path.lastIndexOf("/") + 1);
+  for (const piece of file.pieces) {
+    const block = { name: piece.name, url: piece.url, size: null, mimeType: "text/html", path: folder + cleanFileName(piece.name) };
+    try {
+      await syncFile(run, memory, block, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      run.failed.push({ path: block.path, error: error.message });
+    }
+  }
+}
+
 // Downloads all files, PARALLEL at a time.
 // Think of 3 workers who share one to-do list. Each worker takes the next
 // file from the list, downloads it, and comes back for another one.
@@ -571,7 +654,7 @@ async function downloadAll(run, memory, signal) {
           run.result.files.splice(run.result.files.indexOf(file), 1);
           continue;
         }
-        if (error instanceof WrongPageError) {
+        if (error instanceof WrongPageError || file.pieces) {
           // Probably your login expired. Ask Toledo something small to be sure.
           // If that is it, every other file would fail too, so we stop.
           try {
@@ -584,7 +667,11 @@ async function downloadAll(run, memory, signal) {
           }
         }
         console.error("FAILED " + file.path + ": " + error.message);
-        run.failed.push({ path: file.path, error: error.message });
+        if (file.pieces) {
+          await syncPieces(run, memory, file, signal).catch(function () {}); // it only stops after Cancel
+        } else {
+          run.failed.push({ path: file.path, error: error.message });
+        }
       }
       run.done++;
       showBadge();
@@ -607,24 +694,33 @@ function courseUrl(course) {
   return HOST + "/ultra/" + course.kind + "/" + course.id + "/outline";
 }
 
-// Saves the page with links, videos and skipped items in the course folder.
 // An extension cannot write a file directly. So we put the text in memory
 // (a "Blob"), get a temporary address for it, and let the browser download that.
 // In Edge only the helper page can make such an address (see helper.js).
-async function makeAddress(page) {
+async function makeAddress(content, contentType) {
   if (URL.createObjectURL) {
-    return URL.createObjectURL(new Blob([page], { type: "text/html;charset=utf-8" }));
+    return URL.createObjectURL(new Blob([content], { type: contentType }));
   }
-  return browser.runtime.sendMessage({ type: "helper: make address", page: page });
+  return browser.runtime.sendMessage({ type: "helper: make address", content: content, contentType: contentType });
 }
 
+// Frees the memory again.
+function forgetAddress(address) {
+  if (URL.revokeObjectURL) {
+    URL.revokeObjectURL(address);
+  } else {
+    browser.runtime.sendMessage({ type: "helper: forget address", address: address }).catch(function () {});
+  }
+}
+
+// Saves the page with links, videos and skipped items in the course folder.
 async function writeLinksPage(run, signal) {
   const page = makeLinksPage(run.result, courseUrl(run.course), new Date());
   if (!page) {
     return;
   }
   const path = run.result.base + "/" + LIST_NAME;
-  const address = await makeAddress(page);
+  const address = await makeAddress(page, "text/html;charset=utf-8");
   try {
     // This file is made fresh on every run, so replacing the old one is right.
     run.listId = (await downloadFile(address, path, "overwrite", signal)).id;
@@ -635,8 +731,7 @@ async function writeLinksPage(run, signal) {
     console.error("FAILED " + path + ": " + error.message);
     run.failed.push({ path: path, error: error.message });
   } finally {
-    // Free the memory. In Edge that happens when the helper page closes.
-    URL.revokeObjectURL?.(address);
+    forgetAddress(address);
   }
 }
 
@@ -671,6 +766,7 @@ function showBadge() {
 // A short version of the notes for the popup. It has the counts, not the full lists.
 function summary() {
   return {
+    version: CODE_VERSION, // see browser.js
     number: job.number,
     running: job.running,
     runs: job.runs.map(function (run) {
@@ -721,7 +817,7 @@ async function answer(message) {
     // This script was just started. Maybe there is a result from before.
     const { lastResult } = await browser.storage.session.get("lastResult");
     if (lastResult && job.number === 0) {
-      return lastResult;
+      return { ...lastResult, version: CODE_VERSION };
     }
   }
   return summary();
