@@ -75,6 +75,20 @@ test("long paths fit, and files of one folder stay together", () => {
   assert.equal(new Set(paths.map((p) => p.slice(0, p.lastIndexOf("/")))).size, 1);
 });
 
+test("Edge gets shorter paths, but only the deepest folder gets another name", () => {
+  const top = ["Specific elements per faculty", "Faculty of Engineering Science", "Databases Engineering Science", "Databases for all engineers"];
+  const make = (maxLength) => {
+    const result = { base: "ToledoLocalSync/Course " + "c".repeat(45), maxLength, files: [
+      { folders: [...top, "ERIC - for educational purposes"], name: "ERIC_database.pptx" }, { folders: top, name: "a.pdf" }] };
+    addPaths(result);
+    return result.files.map((f) => f.path);
+  };
+  const [deep, other] = make(213);
+  assert.ok(deep.length <= 213, deep);
+  assert.match(deep, /\/ERIC - for[^/]*\/ERIC_dat[^/]*\.pptx$/);
+  assert.equal(other, make(undefined)[1]);
+});
+
 test("a page made of blocks does not change the names of folders", () => {
   const folders = ["First " + "a".repeat(90), "Second " + "b".repeat(70)];
   const block = "UNSAFE_HTML_20230314145554.html";

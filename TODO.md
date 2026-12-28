@@ -1,5 +1,9 @@
 # ToledoLocalSync: TODO
 
+## Done in 0.4.1
+- Edge allows shorter paths than Firefox. Files deep inside folders were saved twice, or Edge
+  opened a window that asked where to save them. The extension now keeps paths short enough.
+
 ## Done in 0.4.0
 - Files called `UNSAFE_HTML_*.html` are gone. They are blocks of one document, so they are joined
   into one page with the name of the document and with the pictures inside.

@@ -7,6 +7,7 @@
 const MAX_PATH_LENGTH = 225;
 const SHORT_FOLDER_LENGTH = 30; // a folder name that is too long is cut to this
 const MAX_NAME_LENGTH = 120;    // no single file or folder name is longer than this
+const MIN_STEM_LENGTH = 8;      // with little room, we still keep at least this much of a file name
 
 // Which ending belongs to which type of file. We need this when Toledo tells us
 // the type of a file, but the professor left ".pdf" out of the name.
@@ -86,8 +87,8 @@ function splitName(name) {
 }
 
 // Glues a path together. If it is too long, the file name is cut, but the ending stays.
-function buildPath(folder, stem, extension) {
-  const tooMany = (folder + "/" + stem + extension).length - MAX_PATH_LENGTH;
+function buildPath(folder, stem, extension, maxLength = MAX_PATH_LENGTH) {
+  const tooMany = (folder + "/" + stem + extension).length - maxLength;
   if (tooMany > 0) {
     stem = stem.slice(0, Math.max(1, stem.length - tooMany)).replace(/[\ud800-\udbff]$/, "");
     stem = stem.replace(/[. ]+$/, "") || "file";
@@ -98,6 +99,8 @@ function buildPath(folder, stem, extension) {
 // Gives every file a "path": where it will be saved inside your Downloads folder.
 // Example: ToledoLocalSync/<Course name>/Lectures/Course text/file.pdf
 // "result.base" is the folder of the course.
+// "result.maxLength" is only there if your browser and Downloads folder allow less than
+// MAX_PATH_LENGTH. In Edge that is almost always so.
 // Python version: the loop in main() that builds "dest".
 function addPaths(result) {
   const base = result.base;
@@ -144,6 +147,23 @@ function addPaths(result) {
     }
   }
 
+  // With less room it can happen that almost nothing is left for the file name.
+  // Then we also cut the deepest folder. The folders above it keep their name, because they
+  // have other files in them.
+  const maxLength = result.maxLength || MAX_PATH_LENGTH;
+  for (const file of result.maxLength ? result.files : []) {
+    const [stem, extension] = splitName(cleanFileName(file.name));
+    for (let i = file.folders.length - 1; i >= 0; i--) {
+      const names = folderNames(file);
+      const needed = [base].concat(names).join("/").length + 1 + Math.min(stem.length, MIN_STEM_LENGTH) + extension.length;
+      if (needed <= maxLength) {
+        break;
+      }
+      const shorter = Math.min(names[i].length, Math.max(10, names[i].length - (needed - maxLength)));
+      shortNames.set(file.folders.slice(0, i + 1).join("/"), cleanName(names[i], shorter));
+    }
+  }
+
   // Second round: build the path of every file.
   for (const file of result.files) {
     const folder = [base].concat(folderNames(file)).join("/");
@@ -151,10 +171,10 @@ function addPaths(result) {
 
     // Two files in one folder can have the same name.
     // The second one becomes "notes (2).pdf", the third "notes (3).pdf".
-    let path = buildPath(folder, stem, extension);
+    let path = buildPath(folder, stem, extension, maxLength);
     let number = 2;
     while (used.has(path.toLowerCase())) {
-      path = buildPath(folder, stem, " (" + number + ")" + extension);
+      path = buildPath(folder, stem, " (" + number + ")" + extension, maxLength);
       number++;
     }
     used.add(path.toLowerCase());
@@ -164,7 +184,7 @@ function addPaths(result) {
 
 // The path for a newer version of a file you already have.
 // "Lectures/notes.pdf" becomes "Lectures/notes (updated 2026-12-28).pdf".
-function updatedPath(path, date) {
+function updatedPath(path, date, maxLength = MAX_PATH_LENGTH) {
   const slash = path.lastIndexOf("/");
   const [stem, extension] = splitName(path.slice(slash + 1));
   const day = [
@@ -172,5 +192,5 @@ function updatedPath(path, date) {
     String(date.getMonth() + 1).padStart(2, "0"),
     String(date.getDate()).padStart(2, "0"),
   ].join("-");
-  return buildPath(path.slice(0, slash), stem, " (updated " + day + ")" + extension);
+  return buildPath(path.slice(0, slash), stem, " (updated " + day + ")" + extension, maxLength);
 }

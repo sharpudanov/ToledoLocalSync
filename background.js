@@ -13,6 +13,12 @@ const EDGE_STOPS = 8;  // how often we start one file again when Edge stops it b
 const STALL_SECONDS = 120; // a download that receives nothing for this long is started again
 const LIST_NAME = "Links and skipped items.html";
 
+// Edge allows 243 characters for a whole path, with "C:\\Users\\..." included. We stay 5 below
+// that. Edge needs that room for the "(1)" that tells us that a file is already there. Without
+// room it cuts the name, or it opens a window that asks you where to save the file.
+const EDGE_PATH_LENGTH = 238;
+const FIREFOX_PATH_LENGTH = 250;
+
 // Files with these endings are video files. They are big, so they are
 // skipped unless you tick the checkbox in the popup.
 const VIDEO_EXTENSIONS = [".mp4", ".mov", ".m4v", ".mkv", ".avi", ".wmv", ".webm"];
@@ -231,6 +237,7 @@ async function syncCourse(run, includeVideos, signal) {
   }, signal);
   result.courseName = course.name;
   result.base = folderFor(course, courses);
+  result.maxLength = await findMaxLength(signal);
   addPaths(result);
 
   // Take video files and very large files off the download list.
@@ -264,6 +271,21 @@ async function syncCourse(run, includeVideos, signal) {
   });
   console.log("Done. " + run.newFiles.length + " new, " + run.updatedFiles.length + " updated, " +
               run.alreadyCount + " already there, " + run.failed.length + " failed.");
+}
+
+// How long can the part of a path after "Downloads\" be? That depends on where your
+// Downloads folder is. An extension cannot ask that, but it can see where a download would go.
+// Returns null if the normal length of names.js fits.
+async function findMaxLength(signal) {
+  const nothing = await makeAddress("-", "application/octet-stream");
+  try {
+    const { fullPath } = await downloadFile(nothing, "ToledoLocalSync/look.pdf", "only look", signal);
+    const downloadsFolder = fullPath.length - lastPart(fullPath).length - "ToledoLocalSync/".length;
+    const room = (browser.offscreen ? EDGE_PATH_LENGTH : FIREFOX_PATH_LENGTH) - downloadsFolder;
+    return room < MAX_PATH_LENGTH ? room : null;
+  } finally {
+    forgetAddress(nothing);
+  }
 }
 
 // Writes the full list to the console.
@@ -457,7 +479,7 @@ class WrongPageError extends Error {}
 //   "overwrite" = replace it.
 //   "only look" = save nothing at all. We only want to know if the file is there.
 // Returns { outcome, id, path }. The outcome is "new", or "exists" if it was skipped.
-// After "only look" it is "exists" or "absent".
+// After "only look" it is "exists" or "absent", and "fullPath" is where the file would go.
 // "path" is where it was really saved, because the browser can change the name a bit.
 async function downloadFile(url, path, ifExists, signal) {
   signal.throwIfAborted();
@@ -468,6 +490,7 @@ async function downloadFile(url, path, ifExists, signal) {
     conflictAction: ifExists === "overwrite" ? "overwrite" : "uniquify",
   });
 
+  const start = Date.now();
   const finished = new Promise(function (resolve, reject) {
     waiting.set(id, { path: path, ifExists: ifExists, resolve: resolve, reject: reject });
   });
@@ -485,8 +508,9 @@ async function downloadFile(url, path, ifExists, signal) {
     inspect(id);
     const outcome = await finished;
     if (outcome !== "new") {
+      const fullPath = (await findDownload(id))?.filename || "";
       await discard(id); // stop the second copy
-      return { outcome: outcome, id: null, path: path };
+      return { outcome: outcome, id: null, path: path, fullPath: fullPath };
     }
     const item = await findDownload(id);
     if (isWrongPage(item, path)) {
@@ -494,6 +518,7 @@ async function downloadFile(url, path, ifExists, signal) {
     }
     return { outcome: "new", id: id, path: path.slice(0, path.lastIndexOf("/") + 1) + lastPart(item.filename) };
   } catch (error) {
+    error.waited = Date.now() - start;
     await discard(id); // remove the unfinished or wrong file, so a next try starts clean
     throw error;
   } finally {
@@ -575,9 +600,9 @@ async function downloadWithRetries(file, path, ifExists, signal) {
       console.warn("Attempt " + attempt + " failed for " + path + ": " + error.message);
 
       const cancelled = error.message === "USER_CANCELED";
-      if (cancelled && browser.downloads.setUiOptions && edgeStops < EDGE_STOPS) {
+      if (cancelled && error.waited < 2000 && browser.downloads.setUiOptions && edgeStops < EDGE_STOPS) {
         // Edge sometimes stops a new download by itself, when we have just cancelled another
-        // one. It says that you did it, but you cannot: its list is hidden during a job.
+        // one. It says that you did it, but you cannot be that fast.
         // So this does not count as an attempt.
         edgeStops++;
         await wait(200 * edgeStops);
@@ -607,7 +632,7 @@ async function syncFile(run, memory, file, signal) {
   } else if (before && isChanged(before, now)) {
     // You have this file, but the professor replaced it since. We save the new version
     // next to the old one, because you may have written notes in yours.
-    const path = updatedPath(file.path, new Date());
+    const path = updatedPath(file.path, new Date(), run.result.maxLength || undefined);
     run.updatedFiles.push((await downloadWithRetries(file, path, "number", signal)).path);
   } else {
     run.alreadyCount++;
@@ -617,9 +642,10 @@ async function syncFile(run, memory, file, signal) {
 
 // We could not make a page out of the blocks of a document. Then you get the blocks themselves.
 async function syncPieces(run, memory, file, signal) {
-  const folder = file.path.slice(0, file.path.lastIndexOf("/") + 1);
+  const folder = file.path.slice(0, file.path.lastIndexOf("/"));
   for (const piece of file.pieces) {
-    const block = { name: piece.name, url: piece.url, size: null, mimeType: "text/html", path: folder + cleanFileName(piece.name) };
+    const path = buildPath(folder, ...splitName(cleanFileName(piece.name)), run.result.maxLength || undefined);
+    const block = { name: piece.name, url: piece.url, size: null, mimeType: "text/html", path: path };
     try {
       await syncFile(run, memory, block, signal);
     } catch (error) {
