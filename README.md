@@ -24,32 +24,29 @@ Lecture videos are streams, so only their links are saved.
 
 ## Install
 
-Download this repository (**Code → Download ZIP**) and unpack it. The same folder works in
-both browsers.
-
 ### Edge (123 or newer)
 
-1. Open `edge://extensions` and switch on **Developer mode**.
-2. Click **Load unpacked** and pick the folder that has `manifest.json` in it.
+1. **[Download the extension](https://github.com/sharpudanov/ToledoLocalSync/releases/latest/download/ToledoLocalSync-Edge.zip)**
+   and unpack it: right-click the file and choose **Extract All**. Put the folder somewhere
+   it can stay, such as Documents.
+2. Open `edge://extensions` and switch on **Developer mode**.
+3. Click **Load unpacked** and pick the unpacked folder.
 
 It stays installed, as long as you do not move or delete the folder. The button is behind the
 puzzle piece in the toolbar.
 
+For a new version, download it again, replace the files in the folder, and click **Reload** on
+the extension in `edge://extensions`. If you forget to reload, the popup asks you to.
+
 ### Firefox (128 or newer)
 
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on** and pick `manifest.json`.
+1. Download this repository (**Code → Download ZIP**) and unpack it.
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on** and pick `manifest.json`.
 
 Firefox removes a temporary add-on when it closes, together with its list of courses
 and what it knows about file versions. Your files stay, and the extension recognizes them
-the next time. To install it permanently, Firefox requires a signed version. You can sign
-it for yourself for free at [addons.mozilla.org](https://addons.mozilla.org/developers/)
-by choosing "On your own".
-
-### After an update
-
-Click **Reload** on the extension in `edge://extensions` (or `about:debugging` in Firefox). If you
-forget it, the popup asks you to.
+the next time.
 
 ## Use
 
@@ -72,8 +69,9 @@ the progress, and afterwards how many files are new.
 - **Switch off the question for every file.** If Edge asks what to do with each download, it does
   that for every file of the course. You can switch it off in `edge://settings/downloads`.
 - Edge does not show its list of downloads while the extension is busy.
-- Edge shows an "Errors" button with `'background.scripts' requires manifest version of 2 or
-  lower`. That is harmless: the line is for Firefox, and Edge skips it.
+- If you load this repository instead of the download above, Edge shows an "Errors" button with
+  `'background.scripts' requires manifest version of 2 or lower`. That is harmless: the line is
+  for Firefox, and Edge skips it.
 
 You can use both browsers with the same Downloads folder. Files that the other browser
 saved are recognized, except the ones with a changed ending.
@@ -98,9 +96,11 @@ one thing, sharing them is another.
 | `pages.js` | joins the HTML blocks of a document into one page |
 | `popup.html`, `popup.css`, `popup.js` | the popup |
 | `browser.js`, `helper.html`, `helper.js` | what Edge needs to run the same code as Firefox |
+| `package.mjs` | makes the files that people download, one for each browser |
+| `updates.json` | tells an installed Firefox extension where a newer version is |
 | `toledo_download.py` | an older version as a Python script, see `README.txt` |
 
-There is nothing to build or install. The tests need Node.js 22 or newer, Firefox and Edge:
+You can load this folder directly in both browsers, without building anything. The tests need Node.js 22 or newer, Firefox and Edge:
 
 ```
 node --test --test-concurrency=4 tests/
@@ -108,6 +108,7 @@ node --test --test-concurrency=4 tests/
 
 They start separate, invisible browsers with an empty profile and a fake Toledo on your own
 computer, and take one to two minutes. If a browser is not in its usual place, put the path to
-it in the `FIREFOX` or `EDGE` environment variable.
+it in the `FIREFOX` or `EDGE` environment variable. With `PACKAGES=dist` they test the packages of
+`package.mjs`.
 
 This is a personal project. It is not made or supported by KU Leuven or Blackboard.

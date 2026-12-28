@@ -134,7 +134,10 @@ export function bbfile(meta, href, text = "") {
 export async function startAll({ browserName, courses, replace = [], prefs = {} }) {
   const toledo = await startToledo();
   toledo.courses = courses(toledo);
-  const extension = path.resolve(import.meta.dirname, "..");
+  // PACKAGES=dist tests the finished packages (see package.mjs) and not the files in this folder.
+  const extension = process.env.PACKAGES
+    ? path.resolve(process.env.PACKAGES, browserName === "edge" ? "Edge" : "Firefox")
+    : path.resolve(import.meta.dirname, "..");
   const start = browserName === "edge" ? startEdge : startFirefox;
   const browser = await start({ extension, host: toledo.host, replace, prefs });
   const popup = await browser.findPopup();
