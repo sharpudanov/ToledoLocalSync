@@ -1,0 +1,179 @@
+// fake-toledo.mjs: a tiny web server on your own computer that answers like Toledo.
+// The tests use it, so they need no login and never contact the real Toledo.
+
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { sleep, startFirefox } from "./firefox.mjs";
+
+export async function startToledo() {
+  const toledo = {
+    courses: {},        // "_1_1": { name, items: { ROOT: [...], folderId: [...] } }
+    files: {},          // "/bbcswebdav/...": { body, type, hang, slow }
+    mode: "logged in",  // or "401", "redirect" (to the login page on another website)
+    brokenFolders: {},  // folder id: list of error numbers to give, one per request
+    requests: [],
+  };
+
+  const server = http.createServer(async (request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    toledo.requests.push(url.pathname);
+    const isApi = url.pathname.startsWith("/learn/api/");
+
+    if (url.pathname === "/login" || url.pathname.startsWith("/ultra/")) {
+      response.setHeader("content-type", "text/html");
+      return response.end("<title>page</title>a web page");
+    }
+    if (toledo.mode === "401" && isApi) {
+      response.statusCode = 401;
+      return response.end("{}");
+    }
+    if (toledo.mode !== "logged in") {
+      response.statusCode = 302;
+      // "localhost" instead of "127.0.0.1": for a browser that is another website.
+      response.setHeader("location", `http://localhost:${server.address().port}/login`);
+      return response.end();
+    }
+
+    if (isApi) {
+      const [, id, folder] = url.pathname.match(/courses\/(_\d+_\d+)(?:\/contents\/(\w+)\/children)?$/) || [];
+      const error = (toledo.brokenFolders[folder] || []).shift();
+      if (error) {
+        response.statusCode = error;
+        return response.end("error");
+      }
+      response.setHeader("content-type", "application/json");
+      const course = toledo.courses[id];
+      if (!folder) {
+        return response.end(JSON.stringify({ name: course.name }));
+      }
+      // Two items per page, to test that all pages are read.
+      const items = course.items[folder];
+      const from = Number(url.searchParams.get("offset") || 0);
+      const paging = from + 2 < items.length ? { nextPage: `${url.pathname}?offset=${from + 2}` } : {};
+      return response.end(JSON.stringify({ results: items.slice(from, from + 2), paging }));
+    }
+
+    const file = toledo.files[url.pathname];
+    if (!file) {
+      response.statusCode = 404;
+      return response.end("not found");
+    }
+    response.setHeader("content-type", file.type || "application/pdf");
+    if (file.hang > 0) {
+      file.hang--; // send the beginning, and then nothing more
+      response.setHeader("content-length", 1000000);
+      return response.write("x".repeat(100));
+    }
+    if (file.slow) {
+      response.setHeader("content-length", 1000000);
+      for (let i = 0; i < 100 && !response.destroyed; i++) {
+        response.write("x".repeat(10000));
+        await sleep(100);
+      }
+    }
+    response.end(file.slow ? undefined : file.body);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+  // Adds a file to the fake Toledo, and returns the item for a folder list.
+  let nextNumber = 100;
+  toledo.file = function (name, body, more = {}) {
+    const number = nextNumber++;
+    const address = `/bbcswebdav/pid-1-dt-content-rid-${number}_1/xid-${number}_1`;
+    toledo.files[address] = { body, ...more };
+    return {
+      title: name, contentHandler: "resource/x-bb-file",
+      contentDetail: { "resource/x-bb-file": { file: {
+        fileName: name, permanentUrl: address, fileSize: more.size || Buffer.byteLength(body), mimeType: more.type,
+      } } },
+    };
+  };
+  toledo.host = `http://127.0.0.1:${server.address().port}`;
+  toledo.close = () => {
+    server.closeAllConnections();
+    server.close();
+  };
+  return toledo;
+}
+
+export function folder(title, id) {
+  return { title, id, contentHandler: "resource/x-bb-folder" };
+}
+
+export function documentItem(html) {
+  return { title: "Document", contentHandler: "resource/x-bb-document", body: { rawText: html } };
+}
+
+// A link inside a document, the way Toledo writes it.
+export function bbfile(meta, href, text = "") {
+  return `<a data-bbfile="${JSON.stringify(meta).replaceAll('"', "&quot;")}" href="${href}">${text}</a>`;
+}
+
+// Starts the fake Toledo and Firefox, and opens a course page with the popup next to it.
+export async function startAll({ courses, replace = [] }) {
+  const toledo = await startToledo();
+  toledo.courses = courses(toledo);
+  const extension = path.resolve(import.meta.dirname, "..");
+  const firefox = await startFirefox({ extension, host: toledo.host, replace });
+  const popup = await firefox.findPopup();
+
+  const app = {
+    toledo, firefox, popup,
+    run: (code) => firefox.evaluate(popup, code),
+    state: () => app.run(`browser.runtime.sendMessage({ type: "getState" })`),
+    text: () => app.run(`document.body.innerText`),
+
+    // Looks at a course page and opens the popup again.
+    async open(courseId, kind = "courses") {
+      await firefox.openTab(`${toledo.host}/ultra/${kind}/${courseId}/outline`);
+      // The mark disappears with the old page. So we know that we look at the new one.
+      await app.run(`(window.oldPage = true, setTimeout(() => location.reload(), 0), true)`);
+      await app.waitFor(() => app.run(`!window.oldPage && !document.getElementById("start").hidden && shown !== ""`));
+    },
+    async waitFor(check, seconds = 10) {
+      const end = Date.now() + seconds * 1000;
+      while (Date.now() < end) {
+        const value = await check().catch(() => null); // the page can be loading
+        if (value) {
+          return value;
+        }
+        await sleep(100);
+      }
+      throw new Error("waited too long. The popup says:\n" + await app.text());
+    },
+    // Clicks a button in the popup and waits until the job is finished.
+    async sync(button = "start") {
+      const { number } = await app.state();
+      await app.run(`(document.getElementById("${button}").click(), true)`);
+      await app.waitFor(async () => (await app.state()).number > number);
+      return app.finish();
+    },
+    // Waits until the job is finished, and until the popup shows that.
+    async finish() {
+      const state = await app.waitFor(async () => {
+        const now = await app.state();
+        return now.running ? null : now;
+      });
+      await app.waitFor(() => app.run(`shown === ${JSON.stringify(JSON.stringify(state))}`));
+      return state;
+    },
+    // Everything on disk: { "Course/folder/file.pdf": "content" }
+    disk() {
+      const root = path.join(firefox.downloads, "ToledoLocalSync");
+      const found = {};
+      for (const entry of fs.existsSync(root) ? fs.readdirSync(root, { recursive: true, withFileTypes: true }) : []) {
+        if (entry.isFile()) {
+          const full = path.join(entry.parentPath, entry.name);
+          found[path.relative(root, full).replaceAll("\\", "/")] = fs.readFileSync(full, "utf8");
+        }
+      }
+      return found;
+    },
+    async close() {
+      await firefox.close();
+      toledo.close();
+    },
+  };
+  return app;
+}

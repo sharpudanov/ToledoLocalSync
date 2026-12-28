@@ -1,0 +1,47 @@
+/* The popup is a tiny web page. This sets its size, font and colors. */
+:root {
+  color-scheme: light dark; /* follow the light or dark theme of Firefox */
+  --quiet: light-dark(#5b5b66, #b1b1bd);
+  --line: light-dark(#d7d7db, #4a4a55);
+  --accent: light-dark(#1d6fa5, #6cb8e6);
+  --bad: light-dark(#b3261e, #ff9a92);
+}
+body {
+  width: 320px;
+  margin: 12px;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+[hidden] { display: none !important; }
+
+h1 { font-size: 16px; margin: 0 0 8px; }
+h2 { font-size: 14px; margin: 0 0 4px; }
+p { margin: 0 0 8px; }
+section { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+section:empty { display: none; }
+
+/* Very long file names must break, otherwise they stick out of the popup. */
+#results, #busyText, #status { overflow-wrap: anywhere; }
+#busyText { white-space: pre-line; } /* keeps the line breaks */
+
+button { font: inherit; padding: 5px 12px; }
+button.main { font-weight: 600; }
+button.link {
+  border: 0; padding: 0 4px; background: none; cursor: pointer;
+  color: var(--quiet); text-decoration: underline;
+}
+button.link:disabled { opacity: 0.5; cursor: default; }
+
+ul { margin: 0 0 8px; padding: 0; list-style: none; }
+#options { margin-top: 10px; }
+#courses { max-height: 160px; overflow-y: auto; }
+#courses li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+#courses .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quiet { color: var(--quiet); font-size: 12px; }
+.bad { color: var(--bad); }
+
+progress { width: 100%; accent-color: var(--accent); margin-bottom: 8px; }
+.result + .result { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.result p { margin-bottom: 4px; }
+details ul { font-size: 12px; margin: 4px 0 4px 14px; }
+details li { padding: 1px 0; }
+summary { cursor: pointer; }

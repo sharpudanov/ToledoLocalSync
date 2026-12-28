@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>ToledoLocalSync</h1>
+
+  <!-- The course in the tab you are looking at. popup.js fills this in. -->
+  <p id="status">Checking this tab...</p>
+  <button id="start" class="main" hidden>Download this course</button>
+
+  <!-- Courses you downloaded before. Hidden until there is at least one. -->
+  <section id="saved" hidden>
+    <h2>Your courses</h2>
+    <ul id="courses"></ul>
+    <button id="startAll">Sync all</button>
+  </section>
+
+  <!-- Off every time the popup opens. Video files are big, so skipping is the default. -->
+  <p id="options" hidden>
+    <label><input type="checkbox" id="videos"> Also download video files (.mp4 and similar)</label>
+  </p>
+
+  <!-- Only visible while something is running. -->
+  <section id="busy" hidden>
+    <p id="busyText"></p>
+    <progress id="bar"></progress>
+    <button id="cancel">Cancel</button>
+  </section>
+
+  <!-- The result of the last job, one block per course. -->
+  <section id="results"></section>
+
+  <!-- Extensions may not have JavaScript inside the HTML file.
+       It must be in its own file, so we load popup.js here. -->
+  <script src="popup.js"></script>
+</body>
+</html>

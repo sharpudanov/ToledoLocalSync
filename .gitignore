@@ -1,0 +1,20 @@
+# Ignore everything, and then list what may be uploaded.
+# So a cookie, or course material that toledo_download.py saves in this folder,
+# can never end up on GitHub by accident.
+/*
+
+!/.gitignore
+!/README.md
+!/README.txt
+!/TODO.md
+!/manifest.json
+!/icon.svg
+!/names.js
+!/scan.js
+!/links.js
+!/background.js
+!/popup.html
+!/popup.css
+!/popup.js
+!/toledo_download.py
+!/tests/

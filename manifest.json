@@ -1,0 +1,32 @@
+{
+  "manifest_version": 2,
+  "name": "ToledoLocalSync",
+  "version": "0.2.0",
+  "description": "Downloads all files of your Toledo courses into organized folders, and keeps them up to date.",
+
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "toledolocalsync@sharpudanov.github.io",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+
+  "icons": { "48": "icon.svg", "96": "icon.svg" },
+
+  "permissions": [
+    "downloads",
+    "storage",
+    "https://ultra.edu.kuleuven.cloud/*"
+  ],
+
+  "background": {
+    "scripts": ["names.js", "scan.js", "links.js", "background.js"]
+  },
+
+  "browser_action": {
+    "default_title": "ToledoLocalSync",
+    "default_icon": "icon.svg",
+    "default_popup": "popup.html"
+  }
+}
